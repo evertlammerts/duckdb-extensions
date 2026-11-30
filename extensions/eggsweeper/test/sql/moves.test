@@ -1,0 +1,179 @@
+# name: test/sql/moves.test
+# description: Moves that are refused, moves inside a transaction, and what binding alone may do
+# group: [sql]
+
+require eggsweeper
+
+statement ok
+PRAGMA eggsweeper_new(seed = 42);
+
+statement ok
+PRAGMA eggsweeper_reveal(5, 5);
+
+# x is the column from the left and y the row from the top, both from 1.
+statement error
+PRAGMA eggsweeper_reveal(0, 1);
+----
+Cell (0, 1) is outside the board: x runs from 1 to 9, y from 1 to 9.
+
+statement error
+PRAGMA eggsweeper_reveal(10, 1);
+----
+Cell (10, 1) is outside the board: x runs from 1 to 9, y from 1 to 9.
+
+statement error
+PRAGMA eggsweeper_flag(1, 0);
+----
+Cell (1, 0) is outside the board: x runs from 1 to 9, y from 1 to 9.
+
+statement error
+PRAGMA eggsweeper_chord(1, 10);
+----
+Cell (1, 10) is outside the board: x runs from 1 to 9, y from 1 to 9.
+
+statement error
+PRAGMA eggsweeper_reveal(-3, 4);
+----
+Cell (-3, 4) is outside the board: x runs from 1 to 9, y from 1 to 9.
+
+statement error
+PRAGMA eggsweeper_reveal(NULL, 4);
+----
+x and y must not be NULL
+
+statement error
+PRAGMA eggsweeper_flag(4, NULL);
+----
+x and y must not be NULL
+
+statement error
+PRAGMA eggsweeper_reveal(4);
+----
+No function matches
+
+# A refused move leaves the game as it was.
+query III
+SELECT status, (SELECT count(*) FROM eggsweeper.cells WHERE state = 'revealed'), (SELECT count(*) FROM eggsweeper.cells WHERE state = 'flagged')
+FROM eggsweeper.game;
+----
+playing	49	0
+
+# A move is plain SQL in the caller's transaction, so a rollback takes it back: here a flag, and then a step on the
+# egg at (4, 3).
+statement ok
+BEGIN;
+
+statement ok
+PRAGMA eggsweeper_flag(9, 9);
+
+statement ok
+PRAGMA eggsweeper_reveal(4, 3);
+
+query I
+SELECT status FROM eggsweeper.game;
+----
+lost
+
+statement ok
+ROLLBACK;
+
+query III
+SELECT status, (SELECT count(*) FROM eggsweeper.cells WHERE state = 'revealed'), (SELECT count(*) FROM eggsweeper.cells WHERE state = 'flagged')
+FROM eggsweeper.game;
+----
+playing	49	0
+
+# A new game can be rolled back too: the game it replaced is back, still being played.
+statement ok
+BEGIN;
+
+statement ok
+PRAGMA eggsweeper_new('expert');
+
+statement ok
+ROLLBACK;
+
+query IIII
+SELECT game, difficulty, status, (SELECT count(*) FROM eggsweeper.cells) FROM eggsweeper.game;
+----
+1	beginner	playing	81
+
+# Binding the terminal game does not start it: only running it takes over the terminal. Its board parameters are
+# those of eggsweeper_new and are checked at bind.
+statement ok
+EXPLAIN CALL eggsweeper();
+
+statement ok
+EXPLAIN CALL eggsweeper('expert', seed = 7);
+
+# CALL cannot be prepared, a SELECT from the function can.
+statement ok
+PREPARE play AS SELECT * FROM eggsweeper();
+
+statement ok
+DEALLOCATE play;
+
+statement error
+CALL eggsweeper('impossible');
+----
+Unknown difficulty 'impossible'. Choose beginner, intermediate or expert.
+
+statement error
+CALL eggsweeper(width = 7);
+----
+width must be between 8 and 40, got 7
+
+# The terminal game plays on a connection of its own, which cannot see an open transaction of the caller.
+statement ok
+BEGIN;
+
+statement error
+CALL eggsweeper();
+----
+eggsweeper() plays in transactions of its own. COMMIT or ROLLBACK first, then call it again.
+
+statement ok
+ROLLBACK;
+
+query IIIII
+SELECT game, difficulty, status, (SELECT count(*) FROM eggsweeper.cells), (SELECT count(*) FROM eggsweeper.games) FROM eggsweeper.game;
+----
+1	beginner	playing	81	1
+
+# A database that is itself called eggsweeper makes "eggsweeper.games" ambiguous for a player, not for the game:
+# the game in the first database goes on, and the new database gets a game of its own.
+statement ok
+ATTACH ':memory:' AS eggsweeper;
+
+statement ok
+PRAGMA eggsweeper_flag(1, 5);
+
+# A bare "USE eggsweeper" would pick the schema of the first database.
+statement ok
+USE eggsweeper.main;
+
+statement error
+PRAGMA eggsweeper_reveal(1, 1);
+----
+There is no game yet. Start one with PRAGMA eggsweeper_new.
+
+statement ok
+PRAGMA eggsweeper_new('intermediate', seed = 3);
+
+statement ok
+PRAGMA eggsweeper_reveal(8, 8);
+
+query IIII
+SELECT difficulty, status, eggs_left, (SELECT count(*) FROM eggsweeper.eggsweeper.cells WHERE egg) FROM eggsweeper.eggsweeper.game;
+----
+intermediate	playing	40	40
+
+query I
+SELECT count(*) > 0 FROM eggsweeper.eggsweeper.tiles WHERE tile = 'open';
+----
+true
+
+query I
+SELECT board LIKE 'intermediate 16x16, 40 eggs: playing, 40 eggs left' FROM eggsweeper.eggsweeper.board LIMIT 1;
+----
+true

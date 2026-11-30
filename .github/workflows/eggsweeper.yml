@@ -1,0 +1,61 @@
+# Builds eggsweeper for every platform and, when a tag eggsweeper/v<major>.<minor>.<patch> is pushed, publishes it
+# to the extension repository on GitHub Pages. Started by hand, on any ref, it only builds.
+name: eggsweeper
+
+on:
+  push:
+    tags:
+      - 'eggsweeper/v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Release settings
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # A release is signed. Stop here, before an hour of builds, when there is nothing to sign with.
+      - name: Check the signing key
+        if: github.event_name == 'push'
+        env:
+          EXTENSION_SIGNING_KEY: ${{ secrets.EXTENSION_SIGNING_KEY }}
+        run: |
+          if [ -z "$EXTENSION_SIGNING_KEY" ]; then
+            echo "::error::Set the repository secret EXTENSION_SIGNING_KEY before tagging a release, see the README."
+            exit 1
+          fi
+
+      - name: Read the version from the tag
+        id: version
+        if: github.event_name == 'push'
+        run: echo "version=${GITHUB_REF_NAME#eggsweeper/}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build
+    needs: release
+    uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@v2.0-cyanoptera
+    with:
+      extension_name: eggsweeper
+      build_directory: extensions/eggsweeper
+      duckdb_version: v2.0.1
+      ci_tools_version: v2.0-cyanoptera
+      # The version of the extension comes from a tag v<version> on the commit; ours carry the extension's name.
+      extension_tag: ${{ needs.release.outputs.version }}
+      opt_in_archs: 'osx_amd64'
+      exclude_archs: 'windows_amd64;windows_amd64_mingw;wasm_mvp;wasm_eh;wasm_threads'
+
+  publish:
+    name: Publish
+    if: github.event_name == 'push'
+    needs: build
+    permissions:
+      contents: write
+    uses: ./.github/workflows/_publish.yml
+    with:
+      extension_name: eggsweeper
+    secrets:
+      EXTENSION_SIGNING_KEY: ${{ secrets.EXTENSION_SIGNING_KEY }}

@@ -1,0 +1,83 @@
+# Signs the builds of one extension and adds them to the extension repository, which GitHub Pages serves from the
+# branch gh-pages. Called by the workflow of an extension after its build.
+name: Publish an extension
+
+on:
+  workflow_call:
+    inputs:
+      # The name the extension was built with
+      extension_name:
+        required: true
+        type: string
+    secrets:
+      # The RSA 2048 private key, in PEM, that signs the extensions of this repository
+      EXTENSION_SIGNING_KEY:
+        required: true
+
+# Two publications at once would both start from the same gh-pages and one push would be refused. GitHub keeps
+# one publication waiting per group: a third one that arrives meanwhile cancels the one waiting, to be run again.
+concurrency:
+  group: publish-extension-repository
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Sign and publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      EXTENSION_NAME: ${{ inputs.extension_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Download the builds
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          pattern: ${{ inputs.extension_name }}-*-extension-*
+          path: artifacts
+
+      - name: Check out the published repository
+        run: |
+          if git fetch --depth=1 origin gh-pages; then
+            git worktree add -B gh-pages site FETCH_HEAD
+          else
+            git worktree add --orphan -b gh-pages site
+          fi
+
+      - name: Sign and add the builds
+        env:
+          EXTENSION_SIGNING_KEY: ${{ secrets.EXTENSION_SIGNING_KEY }}
+        run: |
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$EXTENSION_SIGNING_KEY" > "$key"
+          url="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}"
+          scripts/assemble_repository.sh artifacts site "$key" "$url" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The released DuckDB accepts the extension only if its signature, version and platform are right. This
+      # runner can check that for the Linux x86_64 build; the others are signed by the same steps.
+      - name: Install from the repository with the released DuckDB
+        run: |
+          version=$(ls artifacts | sed -n "s/^${EXTENSION_NAME}-\(v[0-9.]*\)-extension-linux_amd64\$/\1/p")
+          if [ -z "$version" ]; then
+            echo "::error::There is no linux_amd64 build of ${EXTENSION_NAME} to check the release with."
+            exit 1
+          fi
+          curl -sSfL "https://github.com/duckdb/duckdb/releases/download/${version}/duckdb-cli-linux-amd64.tar.gz" | tar -xz
+          scripts/verify_repository.sh site "$EXTENSION_NAME" ./duckdb
+
+      - name: Publish
+        run: |
+          cd site
+          git add --all
+          # Signing and packing give the same bytes for the same build, so a run repeated for a tag changes nothing.
+          if git diff --cached --quiet; then
+            echo "The repository already holds exactly these files."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Publish ${EXTENSION_NAME} ${GITHUB_REF_NAME#*/}"
+          git push origin gh-pages
+          echo "Published at https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}" >> "$GITHUB_STEP_SUMMARY"

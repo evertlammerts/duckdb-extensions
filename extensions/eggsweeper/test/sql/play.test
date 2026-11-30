@@ -1,0 +1,366 @@
+# name: test/sql/play.test
+# description: One game of each ending, move by move, on boards fixed by their seed
+# group: [sql]
+
+require eggsweeper
+
+statement ok
+PRAGMA eggsweeper_new(seed = 42);
+
+# Flags can go down before the first reveal. They do not start the game.
+query I
+PRAGMA eggsweeper_flag(9, 9);
+----
+beginner 9x9, 10 eggs: ready, reveal a cell to start
+    1 2 3 4 5 6 7 8 9
+ 1  ■ ■ ■ ■ ■ ■ ■ ■ ■
+ 2  ■ ■ ■ ■ ■ ■ ■ ■ ■
+ 3  ■ ■ ■ ■ ■ ■ ■ ■ ■
+ 4  ■ ■ ■ ■ ■ ■ ■ ■ ■
+ 5  ■ ■ ■ ■ ■ ■ ■ ■ ■
+ 6  ■ ■ ■ ■ ■ ■ ■ ■ ■
+ 7  ■ ■ ■ ■ ■ ■ ■ ■ ■
+ 8  ■ ■ ■ ■ ■ ■ ■ ■ ■
+ 9  ■ ■ ■ ■ ■ ■ ■ ■🚩
+
+# A flag protects its cell: the reveal does nothing, so the eggs are not placed yet either.
+statement ok
+PRAGMA eggsweeper_reveal(9, 9);
+
+query III
+SELECT status, (SELECT count(*) FROM eggsweeper.cells WHERE egg), (SELECT count(*) FROM eggsweeper.cells WHERE state = 'revealed')
+FROM eggsweeper.game;
+----
+ready	0	0
+
+statement ok
+PRAGMA eggsweeper_flag(9, 9);
+
+# The first reveal places the eggs and opens the region around its cell, up to and including the numbers.
+query I
+PRAGMA eggsweeper_reveal(5, 5);
+----
+beginner 9x9, 10 eggs: playing, 10 eggs left
+    1 2 3 4 5 6 7 8 9
+ 1  · · · · · · · · ·
+ 2  · · 1 1 1 · 1 1 1
+ 3  · · 1 ■ 1 · 2 ■ ■
+ 4  1 1 1 1 1 · 2 ■ ■
+ 5  ■ 1 · · · · 2 ■ ■
+ 6  ■ 1 1 1 1 · 2 ■ ■
+ 7  ■ ■ ■ ■ 1 · 2 ■ ■
+ 8  ■ ■ ■ ■ 2 2 2 ■ ■
+ 9  ■ ■ ■ ■ ■ ■ ■ ■ ■
+
+query I
+SELECT string_agg('(' || x || ',' || y || ')', ' ' ORDER BY y, x) FROM eggsweeper.cells WHERE egg;
+----
+(4,3) (8,3) (8,4) (1,5) (8,6) (4,7) (8,7) (2,8) (5,9) (7,9)
+
+query III
+SELECT status, started_at IS NOT NULL, seconds FROM eggsweeper.game;
+----
+playing	true	NULL
+
+# eggsweeper.tiles is what a player may see: no egg shows while the game is on, and only open cells have a number.
+query III
+SELECT tile, count(*), count(adjacent) FROM eggsweeper.tiles GROUP BY tile ORDER BY tile;
+----
+hidden	32	0
+open	49	49
+
+# Moves the classic game ignores change nothing: reveal or flag on an open cell, chord on a hidden cell, on an
+# empty cell, and on a number without that many flags around it.
+statement ok
+PRAGMA eggsweeper_reveal(1, 1);
+
+statement ok
+PRAGMA eggsweeper_flag(1, 1);
+
+statement ok
+PRAGMA eggsweeper_chord(9, 9);
+
+statement ok
+PRAGMA eggsweeper_chord(1, 1);
+
+statement ok
+PRAGMA eggsweeper_chord(2, 6);
+
+query II
+SELECT state, count(*) FROM eggsweeper.cells GROUP BY state ORDER BY state;
+----
+hidden	32
+revealed	49
+
+query I
+PRAGMA eggsweeper_flag(1, 5);
+----
+beginner 9x9, 10 eggs: playing, 9 eggs left
+    1 2 3 4 5 6 7 8 9
+ 1  · · · · · · · · ·
+ 2  · · 1 1 1 · 1 1 1
+ 3  · · 1 ■ 1 · 2 ■ ■
+ 4  1 1 1 1 1 · 2 ■ ■
+ 5 🚩 1 · · · · 2 ■ ■
+ 6  ■ 1 1 1 1 · 2 ■ ■
+ 7  ■ ■ ■ ■ 1 · 2 ■ ■
+ 8  ■ ■ ■ ■ 2 2 2 ■ ■
+ 9  ■ ■ ■ ■ ■ ■ ■ ■ ■
+
+# The 1 at (2, 6) now has its one flag: the chord opens its other hidden neighbors.
+query I
+PRAGMA eggsweeper_chord(2, 6);
+----
+beginner 9x9, 10 eggs: playing, 9 eggs left
+    1 2 3 4 5 6 7 8 9
+ 1  · · · · · · · · ·
+ 2  · · 1 1 1 · 1 1 1
+ 3  · · 1 ■ 1 · 2 ■ ■
+ 4  1 1 1 1 1 · 2 ■ ■
+ 5 🚩 1 · · · · 2 ■ ■
+ 6  1 1 1 1 1 · 2 ■ ■
+ 7  1 1 2 ■ 1 · 2 ■ ■
+ 8  ■ ■ ■ ■ 2 2 2 ■ ■
+ 9  ■ ■ ■ ■ ■ ■ ■ ■ ■
+
+# A chord trusts the flags. The flag at (4, 8) is wrong, so the chord on the 1 at (5, 7) reveals the egg at (4, 7).
+statement ok
+PRAGMA eggsweeper_flag(4, 8);
+
+statement ok
+PRAGMA eggsweeper_chord(5, 7);
+
+# The lost board shows the egg that broke, every other egg without a flag, and the wrong flag.
+query I
+SELECT board FROM eggsweeper.board OFFSET 1;
+----
+    1 2 3 4 5 6 7 8 9
+ 1  · · · · · · · · ·
+ 2  · · 1 1 1 · 1 1 1
+ 3  · · 1🥚 1 · 2🥚 ■
+ 4  1 1 1 1 1 · 2🥚 ■
+ 5 🚩 1 · · · · 2 ■ ■
+ 6  1 1 1 1 1 · 2🥚 ■
+ 7  1 1 2🍳 1 · 2🥚 ■
+ 8  ■🥚 ■❌ 2 2 2 ■ ■
+ 9  ■ ■ ■ ■🥚 ■🥚 ■ ■
+
+query I
+SELECT board LIKE 'beginner 9x9, 10 eggs: lost after % s' FROM eggsweeper.board LIMIT 1;
+----
+true
+
+query II
+SELECT tile, count(*) FROM eggsweeper.tiles GROUP BY tile ORDER BY tile;
+----
+broken	1
+egg	8
+flag	1
+hidden	17
+open	53
+wrong flag	1
+
+query II
+SELECT status, seconds >= 0 FROM eggsweeper.game;
+----
+lost	true
+
+# The game is over for every kind of move.
+statement error
+PRAGMA eggsweeper_reveal(9, 9);
+----
+The game is over, you lost. Start a new one with PRAGMA eggsweeper_new.
+
+statement error
+PRAGMA eggsweeper_flag(9, 9);
+----
+The game is over, you lost. Start a new one with PRAGMA eggsweeper_new.
+
+statement error
+PRAGMA eggsweeper_chord(5, 7);
+----
+The game is over, you lost. Start a new one with PRAGMA eggsweeper_new.
+
+# The same seed and the same first reveal give the same eggs; another first reveal or another seed does not.
+statement ok
+PRAGMA eggsweeper_new(seed = 42);
+
+statement ok
+PRAGMA eggsweeper_reveal(5, 5);
+
+query I
+SELECT string_agg('(' || x || ',' || y || ')', ' ' ORDER BY y, x) FROM eggsweeper.cells WHERE egg;
+----
+(4,3) (8,3) (8,4) (1,5) (8,6) (4,7) (8,7) (2,8) (5,9) (7,9)
+
+# Stepping on an egg loses at once.
+statement ok
+PRAGMA eggsweeper_reveal(4, 3);
+
+query II
+SELECT tile, count(*) FROM eggsweeper.tiles WHERE tile <> 'open' AND tile <> 'hidden' GROUP BY tile ORDER BY tile;
+----
+broken	1
+egg	9
+
+statement ok
+PRAGMA eggsweeper_new(seed = 42);
+
+statement ok
+PRAGMA eggsweeper_reveal(1, 1);
+
+query II
+SELECT count(*), count(*) FILTER (x <= 2 AND y <= 2) FROM eggsweeper.cells WHERE egg;
+----
+10	0
+
+query I
+SELECT string_agg('(' || x || ',' || y || ')', ' ' ORDER BY y, x) <> '(4,3) (8,3) (8,4) (1,5) (8,6) (4,7) (8,7) (2,8) (5,9) (7,9)'
+FROM eggsweeper.cells WHERE egg;
+----
+true
+
+statement ok
+PRAGMA eggsweeper_new(seed = 43);
+
+statement ok
+PRAGMA eggsweeper_reveal(5, 5);
+
+query I
+SELECT string_agg('(' || x || ',' || y || ')', ' ' ORDER BY y, x) <> '(4,3) (8,3) (8,4) (1,5) (8,6) (4,7) (8,7) (2,8) (5,9) (7,9)'
+FROM eggsweeper.cells WHERE egg;
+----
+true
+
+# A region stops at a flag: the flagged corner stays closed while everything around it opens, until the flag is
+# taken off and the cell is revealed by hand.
+statement ok
+PRAGMA eggsweeper_new(seed = 42);
+
+statement ok
+PRAGMA eggsweeper_flag(1, 1);
+
+query I
+PRAGMA eggsweeper_reveal(5, 5);
+----
+beginner 9x9, 10 eggs: playing, 9 eggs left
+    1 2 3 4 5 6 7 8 9
+ 1 🚩 · · · · · · · ·
+ 2  · · 1 1 1 · 1 1 1
+ 3  · · 1 ■ 1 · 2 ■ ■
+ 4  1 1 1 1 1 · 2 ■ ■
+ 5  ■ 1 · · · · 2 ■ ■
+ 6  ■ 1 1 1 1 · 2 ■ ■
+ 7  ■ ■ ■ ■ 1 · 2 ■ ■
+ 8  ■ ■ ■ ■ 2 2 2 ■ ■
+ 9  ■ ■ ■ ■ ■ ■ ■ ■ ■
+
+statement ok
+PRAGMA eggsweeper_reveal(1, 1);
+
+query I
+SELECT state FROM eggsweeper.cells WHERE x = 1 AND y = 1;
+----
+flagged
+
+statement ok
+PRAGMA eggsweeper_flag(1, 1);
+
+statement ok
+PRAGMA eggsweeper_reveal(1, 1);
+
+query II
+SELECT state, count(*) FROM eggsweeper.cells GROUP BY state ORDER BY state;
+----
+hidden	32
+revealed	49
+
+# A win: with every egg flagged, reveal each cell in turn. The flags protect the eggs, and the last cell of the
+# loop, (9, 9), is the last one without an egg.
+statement ok
+PRAGMA eggsweeper_new(seed = 42);
+
+statement ok
+PRAGMA eggsweeper_reveal(5, 5);
+
+foreach egg 4,3 8,3 8,4 1,5 8,6 4,7 8,7 2,8 5,9 7,9
+
+statement ok
+PRAGMA eggsweeper_flag({egg});
+
+endloop
+
+loop y 1 10
+
+loop x 1 10
+
+statement ok
+PRAGMA eggsweeper_reveal({x}, {y});
+
+endloop
+
+endloop
+
+query I
+SELECT board FROM eggsweeper.board OFFSET 1;
+----
+    1 2 3 4 5 6 7 8 9
+ 1  · · · · · · · · ·
+ 2  · · 1 1 1 · 1 1 1
+ 3  · · 1🐥 1 · 2🐥 2
+ 4  1 1 1 1 1 · 2🐥 2
+ 5 🐥 1 · · · · 2 2 2
+ 6  1 1 1 1 1 · 2🐥 2
+ 7  1 1 2🐥 1 · 2🐥 2
+ 8  1🐥 2 2 2 2 2 2 1
+ 9  1 1 1 1🐥 2🐥 1 ·
+
+query I
+SELECT board LIKE 'beginner 9x9, 10 eggs: won in % s' FROM eggsweeper.board LIMIT 1;
+----
+true
+
+query III
+SELECT status, seconds >= 0, eggs_left FROM eggsweeper.game;
+----
+won	true	0
+
+statement error
+PRAGMA eggsweeper_reveal(1, 1);
+----
+The game is over, you won. Start a new one with PRAGMA eggsweeper_new.
+
+# A win without a single flag: the eggs that are left get their flags.
+statement ok
+PRAGMA eggsweeper_new(width = 8, height = 8, eggs = 1, seed = 1);
+
+query I
+PRAGMA eggsweeper_reveal(1, 1);
+----
+custom 8x8, 1 egg: won in 0.0 s
+    1 2 3 4 5 6 7 8
+ 1  · · · · · · · ·
+ 2  · · · · · · · ·
+ 3  · · · · · · · ·
+ 4  1 1 · · · · · ·
+ 5 🐥 1 · · · · · ·
+ 6  1 1 · · · · · ·
+ 7  · · · · · · · ·
+ 8  · · · · · · · ·
+
+query III
+SELECT x, y, state FROM eggsweeper.cells WHERE egg;
+----
+1	5	flagged
+
+# The games so far, as they ended.
+query IIIII
+SELECT game, difficulty, seed, status, seconds IS NOT NULL FROM eggsweeper.games ORDER BY game;
+----
+1	beginner	42	lost	true
+2	beginner	42	lost	true
+3	beginner	42	abandoned	false
+4	beginner	43	abandoned	false
+5	beginner	42	abandoned	false
+6	beginner	42	won	true
+7	custom	1	won	true

@@ -1,0 +1,23 @@
+# What a build of an extension fetches and makes inside its directory
+extensions/*/duckdb/
+extensions/*/extension-ci-tools/
+extensions/*/build
+extensions/*/configure/
+extensions/*/.ci/
+extensions/*/.ccache/
+extensions/*/ci-artifacts/
+extensions/*/docker_env.txt
+duckdb_unittest_tempdir/
+
+# A signing key never belongs in the repository
+*.pem
+
+# Databases made while trying an extension
+*.db
+*.db.wal
+
+__pycache__/
+.pytest_cache/
+.cache/
+.idea
+.DS_Store

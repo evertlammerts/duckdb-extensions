@@ -1,0 +1,196 @@
+# name: test/sql/new_game.test
+# description: Starting a game: presets, custom boards, and what happens to the game it replaces
+# group: [sql]
+
+require eggsweeper
+
+# A move needs a game.
+statement error
+PRAGMA eggsweeper_reveal(1, 1);
+----
+There is no game yet. Start one with PRAGMA eggsweeper_new.
+
+query I
+PRAGMA eggsweeper_new;
+----
+beginner 9x9, 10 eggs: ready, reveal a cell to start
+    1 2 3 4 5 6 7 8 9
+ 1  ■ ■ ■ ■ ■ ■ ■ ■ ■
+ 2  ■ ■ ■ ■ ■ ■ ■ ■ ■
+ 3  ■ ■ ■ ■ ■ ■ ■ ■ ■
+ 4  ■ ■ ■ ■ ■ ■ ■ ■ ■
+ 5  ■ ■ ■ ■ ■ ■ ■ ■ ■
+ 6  ■ ■ ■ ■ ■ ■ ■ ■ ■
+ 7  ■ ■ ■ ■ ■ ■ ■ ■ ■
+ 8  ■ ■ ■ ■ ■ ■ ■ ■ ■
+ 9  ■ ■ ■ ■ ■ ■ ■ ■ ■
+
+query IIIIIIII
+SELECT game, difficulty, width, height, eggs, status, started_at, seconds FROM eggsweeper.games;
+----
+1	beginner	9	9	10	ready	NULL	NULL
+
+query IIII
+SELECT count(*), count(*) FILTER (state = 'hidden' AND NOT egg AND adjacent = 0), min(x) || '-' || max(x), min(y) || '-' || max(y)
+FROM eggsweeper.cells;
+----
+81	81	1-9	1-9
+
+# The presets, by position and by name, in any case.
+statement ok
+PRAGMA eggsweeper_new('Intermediate');
+
+query IIIII
+SELECT game, difficulty, width, height, eggs FROM eggsweeper.game;
+----
+1	intermediate	16	16	40
+
+statement ok
+PRAGMA eggsweeper_new(difficulty = 'expert');
+
+query IIIII
+SELECT game, difficulty, width, height, eggs FROM eggsweeper.game;
+----
+1	expert	30	16	99
+
+# Columns from 10 on get a second label line.
+query I
+SELECT board FROM eggsweeper.board LIMIT 4;
+----
+expert 30x16, 99 eggs: ready, reveal a cell to start
+                      1 1 1 1 1 1 1 1 1 1 2 2 2 2 2 2 2 2 2 2 3
+    1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0
+ 1  ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■
+
+statement error
+PRAGMA eggsweeper_new('impossible');
+----
+Unknown difficulty 'impossible'. Choose beginner, intermediate or expert.
+
+# width, height and eggs override the preset. The difficulty is the preset with exactly those values, or custom.
+statement ok
+PRAGMA eggsweeper_new(width = 12, eggs = 20);
+
+query IIIII
+SELECT game, difficulty, width, height, eggs FROM eggsweeper.game;
+----
+1	custom	12	9	20
+
+statement ok
+PRAGMA eggsweeper_new('expert', width = 16, eggs = 40);
+
+query IIIII
+SELECT game, difficulty, width, height, eggs FROM eggsweeper.game;
+----
+1	intermediate	16	16	40
+
+statement ok
+PRAGMA eggsweeper_new(width = 8, height = 8, eggs = 1);
+
+query I
+SELECT board FROM eggsweeper.board LIMIT 1;
+----
+custom 8x8, 1 egg: ready, reveal a cell to start
+
+statement ok
+PRAGMA eggsweeper_new(width = 40, height = 30, eggs = 1191, seed = 5);
+
+query IIII
+SELECT difficulty, eggs, seed, (SELECT count(*) FROM eggsweeper.cells) FROM eggsweeper.game;
+----
+custom	1191	5	1200
+
+statement error
+PRAGMA eggsweeper_new(width = 7);
+----
+width must be between 8 and 40, got 7
+
+statement error
+PRAGMA eggsweeper_new(width = 41);
+----
+width must be between 8 and 40, got 41
+
+statement error
+PRAGMA eggsweeper_new(height = 7);
+----
+height must be between 8 and 30, got 7
+
+statement error
+PRAGMA eggsweeper_new(height = 31);
+----
+height must be between 8 and 30, got 31
+
+statement error
+PRAGMA eggsweeper_new(eggs = 0);
+----
+eggs must be between 1 and 72 on a 9x9 board, got 0
+
+# The first reveal needs a cell and its eight neighbors without an egg.
+statement error
+PRAGMA eggsweeper_new(eggs = 73);
+----
+eggs must be between 1 and 72 on a 9x9 board, got 73
+
+# A failed start leaves the game that was there.
+query IIII
+SELECT game, difficulty, eggs, status FROM eggsweeper.games;
+----
+1	custom	1191	ready
+
+# A game that never had a reveal leaves no trace when it is replaced, one that was being played is abandoned, and
+# one that ended stays as it ended.
+statement ok
+PRAGMA eggsweeper_new(seed = 42);
+
+statement ok
+PRAGMA eggsweeper_reveal(5, 5);
+
+statement ok
+PRAGMA eggsweeper_new(width = 8, height = 8, eggs = 1, seed = 1);
+
+statement ok
+PRAGMA eggsweeper_reveal(1, 1);
+
+statement ok
+PRAGMA eggsweeper_new('intermediate');
+
+statement ok
+PRAGMA eggsweeper_new('expert');
+
+query IIII
+SELECT game, difficulty, status, seconds IS NOT NULL FROM eggsweeper.games ORDER BY game;
+----
+1	beginner	abandoned	false
+2	custom	won	true
+3	expert	ready	false
+
+# Without a seed every game gets its own.
+statement ok
+PRAGMA eggsweeper_new;
+
+statement ok
+CREATE TEMP TABLE first_seed AS SELECT seed FROM eggsweeper.game;
+
+statement ok
+PRAGMA eggsweeper_new;
+
+query I
+SELECT (SELECT seed FROM eggsweeper.game) <> (SELECT seed FROM first_seed);
+----
+true
+
+# One egg left to flag. No egg is placed next to the first reveal, so the flag at (2, 2) is on a cell that the
+# first reveal leaves closed, and the game goes on.
+statement ok
+PRAGMA eggsweeper_new(width = 8, height = 8, eggs = 2, seed = 1);
+
+statement ok
+PRAGMA eggsweeper_flag(2, 2);
+
+statement ok
+PRAGMA eggsweeper_reveal(1, 1);
+
+query I
+SELECT board FROM eggsweeper.board LIMIT 1;
+----
+custom 8x8, 2 eggs: playing, 1 egg left

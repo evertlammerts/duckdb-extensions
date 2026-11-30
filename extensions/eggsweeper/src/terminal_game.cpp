@@ -33,8 +33,8 @@ vector<vector<Value>> Play(ClientContext &, optional_ptr<const Config>) {
 #include <chrono>
 #include <cstdio>
 #include <fcntl.h>
-#include <poll.h>
 #include <sys/ioctl.h>
+#include <sys/select.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -96,6 +96,11 @@ public:
 			throw InvalidInputException(
 			    "eggsweeper() needs a terminal to play in. Without one, play with SQL: PRAGMA eggsweeper_new.");
 		}
+		if (fd >= FD_SETSIZE) {
+			// Read waits with select, which cannot watch a descriptor this high.
+			close(fd);
+			throw InvalidInputException("eggsweeper() cannot play in a process that has this many files open.");
+		}
 		termios raw = saved;
 		raw.c_iflag &= ~static_cast<tcflag_t>(BRKINT | ICRNL | INLCR | IGNCR | ISTRIP | IXON);
 		// Without ISIG, Ctrl-C arrives as a key, so the shell's interrupt handler never sees the game.
@@ -128,8 +133,12 @@ public:
 
 	//! Returns false once the terminal is closed.
 	bool Read(string &input, int timeout_ms) {
-		pollfd waiting {fd, POLLIN, 0};
-		const int ready = poll(&waiting, 1, timeout_ms);
+		// select and not poll: on macOS poll does not work on a terminal device, it reports it ready at once.
+		fd_set waiting;
+		FD_ZERO(&waiting);
+		FD_SET(fd, &waiting);
+		timeval timeout {timeout_ms / 1000, (timeout_ms % 1000) * 1000};
+		const int ready = select(fd + 1, &waiting, nullptr, nullptr, &timeout);
 		if (ready == 0 || (ready < 0 && errno == EINTR)) {
 			return true;
 		}

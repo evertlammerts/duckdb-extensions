@@ -17,7 +17,13 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      duckdb_version: ${{ steps.duckdb.outputs.version }}
     steps:
+      # The one place that says which DuckDB eggsweeper is built for and tested with.
+      - name: Name the DuckDB version
+        id: duckdb
+        run: echo "version=v2.0.1" >> "$GITHUB_OUTPUT"
+
       # A release is signed. Stop here, before an hour of builds, when there is nothing to sign with.
       - name: Check the signing key
         if: github.event_name == 'push'
@@ -41,17 +47,64 @@ jobs:
     with:
       extension_name: eggsweeper
       build_directory: extensions/eggsweeper
-      duckdb_version: v2.0.1
+      duckdb_version: ${{ needs.release.outputs.duckdb_version }}
       ci_tools_version: v2.0-cyanoptera
       # The version of the extension comes from a tag v<version> on the commit; ours carry the extension's name.
       extension_tag: ${{ needs.release.outputs.version }}
       opt_in_archs: 'osx_amd64'
       exclude_archs: 'windows_amd64;windows_amd64_mingw;wasm_mvp;wasm_eh;wasm_threads'
 
+  # The game reaches the terminal through system calls that behave differently per platform, and the SQL tests of
+  # the build never get there. This plays it, in the released DuckDB, with the file that would be published.
+  play:
+    name: Play on ${{ matrix.platform }}
+    needs: [release, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux_amd64
+            runner: ubuntu-24.04
+            cli: duckdb-cli-linux-amd64.tar.gz
+          - platform: osx_arm64
+            runner: macos-15
+            cli: duckdb-cli-osx-arm64.tar.gz
+    runs-on: ${{ matrix.runner }}
+    env:
+      DUCKDB_VERSION: ${{ needs.release.outputs.duckdb_version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+
+      - name: Download the build
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: eggsweeper-${{ needs.release.outputs.duckdb_version }}-extension-${{ matrix.platform }}
+          path: built
+
+      - name: Download the released DuckDB
+        run: curl -sSfL "https://github.com/duckdb/duckdb/releases/download/${DUCKDB_VERSION}/${{ matrix.cli }}" | tar -xz
+
+      - name: Play
+        working-directory: extensions/eggsweeper
+        env:
+          EGGSWEEPER_CLI: ${{ github.workspace }}/duckdb
+          EGGSWEEPER_EXTENSION: ${{ github.workspace }}/built/eggsweeper.duckdb_extension
+          # The runners are slower than a desk machine.
+          EGGSWEEPER_TEST_TIMEOUT: 60
+        run: |
+          python -m pip install --quiet "duckdb==${DUCKDB_VERSION#v}" pytest pyte wcwidth
+          python -m pytest -q test/python
+
   publish:
     name: Publish
     if: github.event_name == 'push'
-    needs: build
+    needs: [build, play]
     permissions:
       contents: write
     uses: ./.github/workflows/_publish.yml

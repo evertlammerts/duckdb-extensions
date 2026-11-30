@@ -43,7 +43,7 @@ class Shell:
         environment = {key: value for key, value in os.environ.items() if key != "AI_AGENT"}
         environment.update(TERM="xterm-256color", HOME=str(database.parent))
         self.process = subprocess.Popen(
-            [str(cli), str(database)],
+            [*cli, str(database)],
             stdin=slave,
             stdout=slave,
             stderr=slave,
@@ -520,7 +520,7 @@ def test_without_a_terminal_the_game_refuses(cli, tmp_path):
     database = tmp_path / "game.db"
     environment = {key: value for key, value in os.environ.items() if key != "AI_AGENT"}
     refused = subprocess.run(
-        [str(cli), str(database), "-c", "CALL eggsweeper();"],
+        [*cli, str(database), "-c", "CALL eggsweeper();"],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
@@ -535,7 +535,7 @@ def test_without_a_terminal_the_game_refuses(cli, tmp_path):
     )
     # It refused before touching the database.
     tables = subprocess.run(
-        [str(cli), str(database), "-csv", "-c", "SELECT count(*) FROM duckdb_tables() WHERE schema_name = 'eggsweeper';"],
+        [*cli, str(database), "-csv", "-c", "SELECT count(*) FROM duckdb_tables() WHERE schema_name = 'eggsweeper';"],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,

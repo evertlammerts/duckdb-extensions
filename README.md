@@ -41,6 +41,8 @@ tag `<extension>/v<major>.<minor>.<patch>`, for example `eggsweeper/v0.1.0`, sta
 
 1. It builds the extension with DuckDB's own extension build workflow, for Linux and macOS on x86_64 and arm64,
    and runs the extension's SQL tests on each, except on macOS x86_64, which is built on an arm64 machine.
+   An extension's workflow can add tests of its own after the build: eggsweeper's plays the game in a terminal,
+   on Linux and on macOS, in the released DuckDB CLI.
 2. It signs each build with the repository's key and adds it to the branch `gh-pages` as
    `<duckdb version>/<platform>/<extension>.duckdb_extension.gz`, next to what is already there.
 3. Before it pushes, it installs the signed Linux x86_64 build from that tree with the released DuckDB CLI.

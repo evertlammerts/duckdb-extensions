@@ -1,4 +1,8 @@
-"""Where the tests find the build: the extension file for the duckdb package, and the CLI with the extension linked in."""
+"""Where the tests find what they test: the built extension file, and a DuckDB CLI to load it into.
+
+By default the CLI is the one built next to the extension. EGGSWEEPER_CLI names another DuckDB CLI of the same
+version, such as a released one, and EGGSWEEPER_EXTENSION another extension file.
+"""
 
 import os
 from pathlib import Path
@@ -20,7 +24,8 @@ def extension():
 
 
 @pytest.fixture(scope="session")
-def cli():
+def cli(extension):
+    """The command that starts the CLI with the extension file loaded, which a built file needs -unsigned for."""
     if not CLI.exists():
         pytest.skip(f"no DuckDB CLI at {CLI}: build it first, or set EGGSWEEPER_CLI")
-    return CLI
+    return [str(CLI), "-unsigned", "-cmd", f"LOAD '{extension}'"]

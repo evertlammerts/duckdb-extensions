@@ -204,5 +204,6 @@ make test_python   # needs uv
 
 `test/python/test_rules.py` plays random games and compares every position with a second implementation of the
 rules in Python. It loads the extension file into the `duckdb` 2.0.1 package, so it needs the build above with
-`OVERRIDE_GIT_DESCRIBE=v2.0.1`. `test/python/test_terminal.py` plays the terminal game in the built CLI through a
-pseudo terminal.
+`OVERRIDE_GIT_DESCRIBE=v2.0.1`. `test/python/test_terminal.py` loads the extension file into a DuckDB CLI and plays
+the terminal game through a pseudo terminal. That CLI is the one built next to the extension, or the one that
+`EGGSWEEPER_CLI` names: the release workflow runs both files on Linux and macOS with the released DuckDB CLI.

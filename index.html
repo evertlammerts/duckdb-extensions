@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DuckDB extensions</title>
+<style>
+body { font-family: system-ui, sans-serif; max-width: 50rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+pre { background: #f4f4f4; padding: 0.8rem; overflow-x: auto; }
+table { border-collapse: collapse; }
+th, td { text-align: left; padding: 0.2rem 1.2rem 0.2rem 0; }
+</style>
+</head>
+<body>
+<h1>DuckDB extensions</h1>
+<p>An extension repository for DuckDB. Register it once:</p>
+<pre>SET allow_extension_repositories = 'allowed';
+CREATE EXTENSION REPOSITORY IF NOT EXISTS extras WITH PREFIX 'https://evertlammerts.github.io/duckdb-extensions';</pre>
+<p>DuckDB answers with the fingerprint of the key that signs these extensions. It should be:</p>
+<pre>sha256:fc61358771169f75bbeab30fb41313cc7b760de3f29a44e01797cbe89df0e33b</pre>
+<p>Then install an extension from it, and load it in later sessions:</p>
+<pre>INSTALL AND LOAD &lt;extension&gt; FROM extras;
+LOAD &lt;extension&gt; FROM extras;</pre>
+<p>An extension is built for one DuckDB version and one platform. These are here:</p>
+<table>
+<tr><th>Extension</th><th>DuckDB</th><th>Platforms</th></tr>
+<tr><td>eggsweeper</td><td>v2.0.1</td><td>linux_amd64, linux_arm64, osx_amd64, osx_arm64</td></tr>
+</table>
+</body>
+</html>

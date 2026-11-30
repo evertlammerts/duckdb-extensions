@@ -4,14 +4,15 @@
 # usage: assemble_repository.sh <artifacts> <site> <private key> <url>
 #
 #   artifacts    a directory with one directory per build, named <extension>-<duckdb version>-extension-<platform>
-#                and holding <extension>.duckdb_extension, which is what the build workflow uploads
+#                and holding <extension>.duckdb_extension, or <extension>.duckdb_extension.wasm for a platform
+#                wasm_*, which is what the build workflow uploads
 #   site         the repository tree; what is in it stays, unless a build replaces it
 #   private key  the RSA 2048 key, in PEM, that signs the extensions
 #   url          the address the tree is served at, for the index page
 set -euo pipefail
 
 if [ "$#" -ne 4 ]; then
-	sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2
+	sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' >&2
 	exit 2
 fi
 artifacts=$1
@@ -51,16 +52,26 @@ for build in "$artifacts"/*-extension-*/; do
 		continue
 	fi
 	extension=${BASH_REMATCH[1]} version=${BASH_REMATCH[2]} platform=${BASH_REMATCH[3]}
-	file="$build$extension.duckdb_extension"
-	if [ ! -f "$file" ]; then
-		echo "$name holds no $extension.duckdb_extension" >&2
+	built=$extension.duckdb_extension
+	if [[ $platform == wasm_* ]]; then
+		built=$built.wasm
+	fi
+	if [ ! -f "$build$built" ]; then
+		echo "$name holds no $built" >&2
 		exit 1
 	fi
 	mkdir -p "$site/$version/$platform"
-	sign "$file" "$work/signed"
-	# -n leaves the time out of the archive, so the same build gives the same file.
-	gzip -9 -n <"$work/signed" >"$site/$version/$platform/$extension.duckdb_extension.gz"
-	echo "added $version/$platform/$extension.duckdb_extension.gz"
+	sign "$build$built" "$work/signed"
+	if [[ $platform == wasm_* ]]; then
+		# DuckDB in a browser asks for the file itself, under this name; the other platforms ask for a gzip archive.
+		published=$built
+		cp "$work/signed" "$site/$version/$platform/$published"
+	else
+		published=$built.gz
+		# -n leaves the time out of the archive, so the same build gives the same file.
+		gzip -9 -n <"$work/signed" >"$site/$version/$platform/$published"
+	fi
+	echo "added $version/$platform/$published"
 	added=$((added + 1))
 done
 if [ "$added" -eq 0 ]; then
@@ -106,9 +117,9 @@ LOAD &lt;extension&gt; FROM extras;</pre>
 <table>
 <tr><th>Extension</th><th>DuckDB</th><th>Platforms</th></tr>
 EOF
-	(cd "$site" && find . -name '*.duckdb_extension.gz' | sed 's|^\./||' | sort -V) |
+	(cd "$site" && find . -name '*.duckdb_extension.*' | sed 's|^\./||' | sort -V) |
 		awk -F/ '{
-			extension = $3; sub(/\.duckdb_extension\.gz$/, "", extension)
+			extension = $3; sub(/\.duckdb_extension\.(gz|wasm)$/, "", extension)
 			key = extension "</td><td>" $1
 			if (!(key in platforms)) order[++count] = key
 			platforms[key] = platforms[key] (platforms[key] == "" ? "" : ", ") $2

@@ -40,11 +40,14 @@ Every extension has a directory under `extensions/` and a workflow of its own in
 tag `<extension>/v<major>.<minor>.<patch>`, for example `eggsweeper/v0.1.0`, starts that workflow:
 
 1. It builds the extension with DuckDB's own extension build workflow, for Linux and macOS on x86_64 and arm64,
-   and runs the extension's SQL tests on each, except on macOS x86_64, which is built on an arm64 machine.
+   and runs the extension's SQL tests on each, except on macOS x86_64, which is built on an arm64 machine. It
+   also builds it for DuckDB-Wasm, the DuckDB that runs in a browser (the platforms `wasm_eh` and
+   `wasm_threads`); nothing tests those builds.
    An extension's workflow can add tests of its own after the build: eggsweeper's plays the game in a terminal,
    on Linux and on macOS, in the released DuckDB CLI.
 2. It signs each build with the repository's key and adds it to the branch `gh-pages` as
-   `<duckdb version>/<platform>/<extension>.duckdb_extension.gz`, next to what is already there.
+   `<duckdb version>/<platform>/<extension>.duckdb_extension.gz`, next to what is already there. A build for
+   DuckDB-Wasm is added as it is, as `<extension>.duckdb_extension.wasm`.
 3. Before it pushes, it installs the signed Linux x86_64 build from that tree with the released DuckDB CLI.
    DuckDB refuses a file whose signature, DuckDB version or platform is wrong, so a release that is signed
    wrongly stops here. The other platforms are signed by the same steps but not installed.

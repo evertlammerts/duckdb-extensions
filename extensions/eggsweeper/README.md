@@ -193,7 +193,8 @@ report itself as the release; with it the extension file,
 `build/release/extension/eggsweeper/eggsweeper.duckdb_extension`, also loads into a released DuckDB 2.0.1 that
 was started with `-unsigned`.
 
-The terminal game needs a POSIX terminal. On Windows only the PRAGMAs work, and no Windows build is published.
+The terminal game needs a POSIX terminal. On Windows and in DuckDB-Wasm, the DuckDB that runs in a browser, only
+the PRAGMAs work. No Windows build is published.
 
 ## Tests
 
